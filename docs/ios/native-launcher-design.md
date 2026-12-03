@@ -13,3 +13,19 @@ The official `docs/media/brand/mark-dark.svg` is included unchanged as a templat
 Compact navigation deliberately uses SwiftUI’s standard `TabView` with only Play, Packs and Settings. The experimental custom capsule, fixed screen-edge offsets, manual scroll-clearance spacer and matched selection animation were removed. The latest SDK supplies native Liquid Glass and system positioning on supported releases, while iOS 18 keeps its normal system tab bar. Other launcher styling and behavior remain unchanged.
 
 This follows Apple’s [Liquid Glass overview](https://developer.apple.com/documentation/technologyoverviews/liquid-glass) and [adoption guidance](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass): prefer standard navigation components, remove custom navigation backgrounds that interfere with the system material, and let system spacing/appearance adapt to the platform and accessibility settings.
+
+The launcher the game presents is `LauncherRoot` (`packaging/ios/Launcher/Root.swift`): Play, Add-ons, Search and
+Settings, with the update banner over them. `horizon_launcher_present` builds it and hands `GameLink` the closure
+that steps aside on Play. `RealLauncherService` is the app's `LauncherService`: `GameLink` starts and stops the
+engine, and `AssetInstaller` puts 26.3's prepared files in place when they are missing (see the packaging README).
+
+The screens this replaced (`HomeView`, `Worlds`, `Servers`, `Packs`, `News`, `Gallery`, the old `Settings` page and
+its account views) stay in the tree for one release while the new launcher is tried on a device, so the app keeps a
+known-good screen for every path and the in-game Diagnostics and Touch Controls sheets keep the components they
+use. Removing them, and the tests that cover them, is the next step once the new launcher has been run on hardware;
+the download overlay (`DownloadView.swift`) already drives the asset download rather than the engine's own archive.
+
+The launcher stays on the app's iOS 16 deployment target: the new UI uses `ObservableObject` state and the
+`launcherGlass`/`launcherPrimaryButton`/`launcherSecondaryButton` helpers, which take Liquid Glass on iOS 26 and
+system materials below it. `ContentUnavailable` stands in for `ContentUnavailableView` (iOS 17), and the tabs are
+the system `TabView`, so an iPhone on 16 or 18 sees the same launcher with the material look.

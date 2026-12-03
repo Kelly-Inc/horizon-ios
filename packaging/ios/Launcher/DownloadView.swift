@@ -28,7 +28,7 @@ private func presentDownload(attempts: Int) {
         }
         return
     }
-    let model = DownloadModel()
+    let model = downloadModel()
     let host = DownloadHostingController(rootView: AnyView(DownloadView(model: model)))
     host.orientationMask = root.supportedInterfaceOrientations
     host.currentOrientation = scene.interfaceOrientation
@@ -36,6 +36,23 @@ private func presentDownload(attempts: Int) {
     host.modalPresentationStyle = .fullScreen
     host.modalTransitionStyle = .crossDissolve
     root.present(host, animated: false)
+}
+
+/// The overlay's model. The orientation fixture sets `PREVIEW_DOWNLOAD_PRESENTATION` and has no
+/// game under it, so it gets the failed transfer the fixture has always shown instead of a real
+/// download from the asset server.
+@MainActor
+private func downloadModel() -> DownloadModel {
+    guard ProcessInfo.processInfo.environment["PREVIEW_DOWNLOAD_PRESENTATION"] == "1" else {
+        return DownloadModel()
+    }
+    return DownloadModel(
+        install: {
+            AsyncThrowingStream { continuation in
+                continuation.finish(throwing: LauncherError(message: "Download interrupted"))
+            }
+        },
+        installed: { false })
 }
 
 /// Keep the presenting scene's orientation and idle policy when the overlay closes.
@@ -67,17 +84,19 @@ private final class DownloadHostingController: UIHostingController<AnyView> {
     }
 }
 
-/// What the game says about the download, asked four times a second, and the speed worked out from it.
+/// The overlay's state, driven by the 26.3 asset download: the game has no files, so the launcher
+/// fetches and decrypts them here (Model/AssetInstaller.swift) instead of asking the engine to
+/// transfer its own archive.
 @MainActor
 final class DownloadModel: ObservableObject {
     enum Phase: Equatable {
-        /// No answer yet, or a retry on its way.
+        /// No numbers yet: the list and the key come first.
         case starting
         case downloading
-        /// The archive is here and being unpacked.
+        /// Decrypting, then checking what arrived.
         case installing
         case failed(String)
-        /// The files are in: the game is loading them.
+        /// The files are in: the game loads them.
         case done
     }
 
@@ -91,18 +110,17 @@ final class DownloadModel: ObservableObject {
     /// Dismiss the screen (Present: the download is over, or the player chose another way).
     var close: () -> Void = {}
     private var samples: [(at: TimeInterval, bytes: Int64)] = []
-    /// A retry is on its way to the game.
-    private var retrying = false
-    private var retryGeneration = 0
-    private var retryFailure: String?
-    private let request: @MainActor (String) async -> [String: Any]
+    private let install: @MainActor () -> AsyncThrowingStream<InstallEvent, Error>
+    private let installed: @MainActor () -> Bool
     private let diagnostic: @MainActor (String) -> Void
     private let uptime: @MainActor () -> TimeInterval
 
-    init(request: @escaping @MainActor (String) async -> [String: Any] = { await Bridge.send($0) },
+    init(install: @escaping @MainActor () -> AsyncThrowingStream<InstallEvent, Error> = { AssetInstaller().install() },
+         installed: @escaping @MainActor () -> Bool = { AssetInstaller.isInstalled() },
          diagnostic: @escaping @MainActor (String) -> Void = { Diagnostics.record($0) },
          uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
-        self.request = request
+        self.install = install
+        self.installed = installed
         self.diagnostic = diagnostic
         self.uptime = uptime
     }
@@ -119,44 +137,15 @@ final class DownloadModel: ObservableObject {
         return Double(total - received) / speed
     }
 
+    /// The screen's `.task`: run the download to the end, or to the first failure.
     func run() async {
-        while !Task.isCancelled {
-            await refresh()
-            guard !Task.isCancelled else { return }
-            if phase == .done {
-                close()
-                return
-            }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-        }
+        guard phase == .starting, received == 0, samples.isEmpty else { return }
+        await start()
     }
 
     func retry() async {
-        guard !retrying, case .failed = phase else { return }
-        retryGeneration += 1
-        retrying = true
-        retryFailure = nil
-        phase = .starting
-        received = 0
-        total = 0
-        speed = 0
-        samples = []
-        let answer = await request("download-retry")
-        retrying = false
-        if let error = answer.error {
-            retryFailure = error
-        } else if !answer.acknowledged {
-            retryFailure = "Horizon could not confirm that the download restarted."
-        }
-        if let retryFailure { fail(retryFailure) }
-    }
-
-    func refresh() async {
-        guard !retrying, !Task.isCancelled else { return }
-        let generation = retryGeneration
-        let state = await request("download-state")
-        guard generation == retryGeneration, !retrying, !Task.isCancelled else { return }
-        apply(state)
+        guard case .failed = phase else { return }
+        await start()
     }
 
     /// Let the game's own screen show the other ways in (over Wi-Fi, or a cable to a computer).
@@ -164,45 +153,50 @@ final class DownloadModel: ObservableObject {
         close()
     }
 
-    private func apply(_ state: [String: Any]) {
-        switch state["phase"] as? String {
-        case "downloading":
-            let bytes = max(0, (state["received"] as? NSNumber)?.int64Value ?? 0)
-            let reportedTotal = max(0, (state["total"] as? NSNumber)?.int64Value ?? 0)
-            // A restarted engine transfer can publish its counters separately.
-            // Keep the last coherent sample until both counters agree.
-            guard reportedTotal == 0 || bytes <= reportedTotal else { return }
-            retryFailure = nil
-            if total > 0, reportedTotal != total {
-                samples = []
-                speed = 0
+    private func start() async {
+        received = 0
+        total = 0
+        speed = 0
+        samples = []
+        phase = .starting
+        diagnostic("Game files (asset download) start")
+        do {
+            for try await event in install() {
+                guard !Task.isCancelled else { return }
+                switch event {
+                case let .progress(done, expected):
+                    total = max(expected, done)
+                    measure(done)
+                    received = done
+                    phase = .downloading
+                case let .decrypting(fraction):
+                    speed = 0
+                    phase = fraction >= 1 ? .done : .installing
+                case .verifying:
+                    speed = 0
+                    phase = .installing
+                }
             }
-            total = reportedTotal
-            if let version = state["version"] as? String {
-                self.version = version
-            }
-            measure(bytes)
-            received = bytes
-            phase = .downloading
-        case "installing":
-            retryFailure = nil
-            phase = .installing
-            speed = 0
-        case "failed":
-            // The previous transfer can still be marked failed after a rejected retry.
-            fail(retryFailure ?? state.error ?? "The download stopped.")
-        case "done":
-            retryFailure = nil
-            phase = .done
-        default:
-            fail(retryFailure ?? state.error ?? "Horizon could not read the download status.")
+        } catch is CancellationError {
+            return
+        } catch {
+            fail(error.localizedDescription)
+            return
         }
+        guard !Task.isCancelled else { return }
+        guard installed() else {
+            fail("The game files didn't all arrive. Try again: the download resumes where it stopped.")
+            return
+        }
+        diagnostic("Game files (asset download) done")
+        phase = .done
+        close()
     }
 
     private func fail(_ error: String) {
         let failure = Phase.failed(error)
         guard phase != failure else { return }
-        diagnostic("Game files (game download) failed: \(Diagnostics.redact(error))")
+        diagnostic("Game files (asset download) failed: \(Diagnostics.redact(error))")
         phase = failure
         speed = 0
         samples = []
@@ -213,7 +207,7 @@ final class DownloadModel: ObservableObject {
         let now = uptime()
         let sampleWindow = 4.0
         if let last = samples.last, bytes < last.bytes || now - last.at > sampleWindow {
-            // Restarted the transfer, or resumed polling after a pause.
+            // A new run, or a resumed one after a pause.
             samples = []
             speed = 0
         }

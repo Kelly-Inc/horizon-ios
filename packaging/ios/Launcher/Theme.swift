@@ -84,6 +84,33 @@ extension View {
     }
 }
 
+extension View {
+    /// Liquid Glass at a chosen corner radius on iOS 26+, the system material before it.
+    @ViewBuilder func launcherGlass(cornerRadius: CGFloat) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+        } else {
+            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+        }
+    }
+    /// A tinted glass capsule: the launcher's primary action, whatever the system.
+    @ViewBuilder func launcherGlassTint(_ tint: Color) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.tint(tint).interactive(), in: .capsule)
+        } else {
+            self.background(tint, in: Capsule())
+        }
+    }
+    /// A glass capsule whose background keeps taps: rows and buttons that are a whole surface.
+    @ViewBuilder func launcherGlassInteractive() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            self.background(.regularMaterial, in: Capsule())
+        }
+    }
+}
+
 private struct AccountCircleMaterial: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewBuilder func body(content: Content) -> some View {

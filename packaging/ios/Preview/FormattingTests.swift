@@ -2752,152 +2752,103 @@ final class PackMutationTests: XCTestCase {
     }
 }
 
+/// The asset-download overlay against a scripted install: no network, no files.
 @MainActor
 final class DownloadScreenTests: XCTestCase {
-    func testStalledDownloadClearsSpeedAndETA() async {
-        var now: TimeInterval = 0
-        var received: Int64 = 0
-        let model = DownloadModel(
-            request: { _ in ["phase": "downloading", "received": received, "total": 10_000] },
-            uptime: { now }
-        )
-        await model.refresh()
-        received = 1_000
-        for second in 1...5 {
-            now = TimeInterval(second)
-            await model.refresh()
-            if second == 1 { XCTAssertNotNil(model.secondsLeft) }
+    /// Wait for the model to consume an event the test just fed it.
+    private func wait(_ condition: @MainActor () -> Bool,
+                      file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
         }
-        XCTAssertEqual(model.speed, 0)
-        XCTAssertNil(model.secondsLeft)
+        XCTFail("Timed out waiting for the download model", file: file, line: line)
     }
 
-    func testDownloadRestartIgnoresMismatchedCountersAndStartsMeasurementsOver() async {
+    func testProgressReportsSpeedAndTimeLeft() async throws {
         var now: TimeInterval = 0
-        var received: Int64 = 100
-        var total: Int64 = 10_000
-        let model = DownloadModel(
-            request: { _ in ["phase": "downloading", "received": received, "total": total] },
-            uptime: { now }
-        )
-        await model.refresh()
-        now = 1
-        received = 2_000
-        await model.refresh()
-        XCTAssertNotNil(model.secondsLeft)
+        let (events, feed) = AsyncThrowingStream<InstallEvent, Error>.makeStream()
+        let model = DownloadModel(install: { events }, installed: { true },
+                                  diagnostic: { _ in }, uptime: { now })
+        let running = Task { await model.run() }
 
-        total = 1_500
-        await model.refresh()
+        feed.yield(.progress(done: 1_000, total: 10_000))
+        try await wait { model.received == 1_000 }
+        XCTAssertEqual(model.phase, .downloading)
         XCTAssertEqual(model.total, 10_000)
-        XCTAssertEqual(model.received, 2_000)
 
-        received = 50
-        await model.refresh()
-        XCTAssertEqual(model.total, 1_500)
-        XCTAssertEqual(model.received, 50)
-        XCTAssertEqual(model.speed, 0)
-        XCTAssertNil(model.secondsLeft)
+        now = 1
+        feed.yield(.progress(done: 2_000, total: 10_000))
+        try await wait { model.received == 2_000 }
+        XCTAssertEqual(model.speed, 1_000, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(model.secondsLeft), 8, accuracy: 0.1)
+
+        feed.finish()
+        await running.value
+        XCTAssertEqual(model.phase, .done)
     }
 
-    func testDownloadSpeedStartsFreshAfterPollingPauses() async {
-        var now: TimeInterval = 10
-        var received: Int64 = 100
-        let model = DownloadModel(
-            request: { _ in ["phase": "downloading", "received": received, "total": 10_000] },
-            uptime: { now }
-        )
-        await model.refresh()
-        now = 11
-        received = 1_100
-        await model.refresh()
-        XCTAssertEqual(model.speed, 1_000)
+    func testStalledTransferClearsSpeedAndTimeLeft() async throws {
+        var now: TimeInterval = 0
+        let (events, feed) = AsyncThrowingStream<InstallEvent, Error>.makeStream()
+        let model = DownloadModel(install: { events }, installed: { true },
+                                  diagnostic: { _ in }, uptime: { now })
+        let running = Task { await model.run() }
+
+        feed.yield(.progress(done: 1_000, total: 10_000))
+        try await wait { model.received == 1_000 }
+        now = 1
+        feed.yield(.progress(done: 2_000, total: 10_000))
+        try await wait { model.received == 2_000 }
         XCTAssertNotNil(model.secondsLeft)
 
-        now = 17
-        received = 2_100
-        await model.refresh()
+        // No bytes for longer than the four-second window: the rate goes back to unknown.
+        now = 7
+        feed.yield(.progress(done: 2_000, total: 11_000))
+        try await wait { model.total == 11_000 }
         XCTAssertEqual(model.speed, 0)
         XCTAssertNil(model.secondsLeft)
 
-        now = 18
-        received = 4_100
-        await model.refresh()
-        XCTAssertEqual(model.speed, 2_000)
-        XCTAssertEqual(model.secondsLeft, 2.95)
+        feed.finish()
+        await running.value
     }
 
-    func testBridgeFailureShowsRecoveryActionsAndIsLoggedOnce() async {
+    func testFailureShowsTheReasonAndIsLoggedOnce() async {
         var messages: [String] = []
-        let model = DownloadModel(request: { _ in ["error": "Game connection unavailable"] },
-                                  diagnostic: { messages.append($0) })
-        await model.refresh()
-        XCTAssertEqual(model.phase, .failed("Game connection unavailable"))
-        await model.refresh()
-        XCTAssertEqual(messages.count, 1)
+        let model = DownloadModel(
+            install: { AsyncThrowingStream { $0.finish(throwing: LauncherError(message: "Connection dropped")) } },
+            installed: { false }, diagnostic: { messages.append($0) })
+        await model.run()
+        XCTAssertEqual(model.phase, .failed("Connection dropped"))
+        await model.run()
+        XCTAssertEqual(messages.filter { $0.contains("failed") }.count, 1)
     }
 
-    func testRetryErrorSurvivesOldFailurePollsUntilTheTransferResumes() async {
-        var state: [String: Any] = ["phase": "failed", "error": "Connection dropped"]
-        let model = DownloadModel(request: { command in
-            command == "download-retry" ? ["error": "Could not open download storage"] : state
-        }, diagnostic: { _ in })
-        await model.refresh()
-        await model.retry()
-        await model.refresh()
-        XCTAssertEqual(model.phase, .failed("Could not open download storage"))
-
-        state = ["phase": "downloading", "received": 20, "total": 50]
-        await model.refresh()
-        XCTAssertEqual(model.phase, .downloading)
-        state = ["phase": "failed", "error": "Connection lost again"]
-        await model.refresh()
-        XCTAssertEqual(model.phase, .failed("Connection lost again"))
-    }
-
-    func testRetryWithoutAnAcknowledgmentShowsAnError() async {
-        let model = DownloadModel(request: { command in
-            command == "download-retry" ? [:] : ["phase": "failed", "error": "Connection dropped"]
-        }, diagnostic: { _ in })
-        await model.refresh()
-        await model.retry()
-        XCTAssertEqual(model.phase, .failed("Horizon could not confirm that the download restarted."))
-    }
-
-    func testRetryDoesNotAcceptANumericAcknowledgment() async {
-        let model = DownloadModel(request: { command in
-            command == "download-retry" ? ["ok": 1] : ["phase": "failed", "error": "Connection dropped"]
-        }, diagnostic: { _ in })
-        await model.refresh()
-        await model.retry()
-        XCTAssertEqual(model.phase, .failed("Horizon could not confirm that the download restarted."))
-    }
-
-    func testPreRetryPollCannotReplaceTheCurrentDownloadState() async {
-        var oldPoll: CheckedContinuation<[String: Any], Never>?
-        let polling = expectation(description: "old status request is in flight")
-        var polls = 0
-        let model = DownloadModel(request: { command in
-            if command == "download-retry" { return ["ok": true] }
-            polls += 1
-            switch polls {
-            case 1: return ["phase": "failed", "error": "Old download failed"]
-            case 2: return await withCheckedContinuation {
-                oldPoll = $0
-                polling.fulfill()
+    func testRetryRunsTheInstallerAgain() async {
+        var attempt = 0
+        let model = DownloadModel(install: {
+            attempt += 1
+            if attempt == 1 {
+                return AsyncThrowingStream { $0.finish(throwing: LauncherError(message: "Connection dropped")) }
             }
-            default: return ["phase": "downloading", "received": 20, "total": 50]
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.progress(done: 10, total: 10))
+                continuation.finish()
             }
-        }, diagnostic: { _ in })
-        await model.refresh()
-        let stale = Task { await model.refresh() }
-        await fulfillment(of: [polling], timeout: 2)
+        }, installed: { true }, diagnostic: { _ in })
+        await model.run()
+        XCTAssertEqual(model.phase, .failed("Connection dropped"))
+
         await model.retry()
-        await model.refresh()
-        oldPoll?.resume(returning: ["phase": "failed", "error": "Old download failed"])
-        await stale.value
-        XCTAssertEqual(model.phase, .downloading)
-        XCTAssertEqual(model.received, 20)
-        XCTAssertEqual(model.total, 50)
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertEqual(model.received, 10)
+    }
+
+    func testFinishedTransferWithoutFilesFails() async {
+        let model = DownloadModel(install: { AsyncThrowingStream { $0.finish() } },
+                                  installed: { false }, diagnostic: { _ in })
+        await model.run()
+        XCTAssertEqual(model.phase, .failed("The game files didn't all arrive. Try again: the download resumes where it stopped."))
     }
 }
 

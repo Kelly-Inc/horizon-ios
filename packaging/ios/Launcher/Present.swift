@@ -49,19 +49,20 @@ private func present() {
         }
         TouchGestureBridge.shared.attach(to: root.view)
         let host = LauncherHostingController(rootView: AnyView(EmptyView()))
-        host.rootView = AnyView(
-            HomeView(onPlay: { [weak host] in
-                guard let host else { return }
-                GameAudio.shared.start()
-                let scene = host.view.window?.windowScene
-                host.dismiss(animated: true) {
-                    Task { @MainActor in
-                        _ = await Bridge.send("launcher-visible false")
-                        turn(scene, to: .landscape)
-                    }
+        // GameLink calls this once the engine has committed to showing the game: the launcher steps
+        // aside, the phone turns to the game's orientation and the game is told it is visible again.
+        RealLauncherService.shared.uncover = { [weak host] in
+            guard let host else { return }
+            GameAudio.shared.start()
+            let scene = host.view.window?.windowScene
+            host.dismiss(animated: true) {
+                Task { @MainActor in
+                    _ = await Bridge.send("launcher-visible false")
+                    turn(scene, to: .landscape)
                 }
-            })
-        )
+            }
+        }
+        host.rootView = AnyView(LauncherRoot())
         host.modalPresentationStyle = .fullScreen
         host.modalPresentationCapturesStatusBarAppearance = true
         host.modalTransitionStyle = .crossDissolve

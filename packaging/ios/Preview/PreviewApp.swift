@@ -188,6 +188,9 @@ struct LauncherPreview: App {
         WindowGroup {
             if ProcessInfo.processInfo.environment["PREVIEW_NATIVE_GESTURES"] != nil {
                 NativeGestureFixture().ignoresSafeArea().persistentSystemOverlays(.hidden)
+            } else if ProcessInfo.processInfo.environment["PREVIEW_LAUNCHER_NEXT"] != nil {
+                // The launcher the game presents now (Root.swift), on the preview's fake backend.
+                LauncherRoot()
             } else {
             HomeView(onPlay: { previewNotice = true })
                 .alert("Launcher UI preview", isPresented: $previewNotice) {

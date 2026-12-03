@@ -146,6 +146,35 @@ nothing installed, but nobody has read it on a real phone yet. Nobody has run th
 is measured there is in the workflow's summary -- the game compiles for the target, links, and comes out of
 Xcode's bundle as the same bytes Cargo wrote.
 
+### The 26.3 asset download
+
+The launcher's own way in is `Launcher/Model/AssetInstaller.swift`: it reads
+`https://assets.respring.lol/asset-urls.txt`, which lists 26.3's prepared tree one file per line
+(28,180 of them, ~690 MB), then downloads each `.enc` and decrypts it into `Documents/resources`
+at the path in its URL without the suffix. That folder is the second stop `Options::read` checks,
+and the tree carries `horizon-resources.json` and the `horizon-prepare.json` stamp, so the engine
+starts on it with nothing else to unpack.
+
+The format is the one in https://assets.respring.lol/DECRYPTION-INSTRUCTIONS.txt: bytes 0..15 are the
+IV and the rest is AES-256-CBC ciphertext with PKCS#7 padding under a PBKDF2-HMAC-SHA256 key
+(200,000 rounds, 32 bytes) derived from the password and the public salt. `Respring.password` in
+that file is the single place the password lives; anyone with the app can read it, so it is an
+obstacle around Mojang's files rather than protection of a secret. The salt comes from
+`.horizon-enc-salt` when it can be fetched and from `Respring.saltHex` when it cannot.
+
+The key is derived once per install (PBKDF2 is deliberately slow) and reused for every file. Files
+download 24 at a time with four tries and a widening pause each, land in
+`Library/Application Support/HorizonAssetStaging` (outside the Files app's view), and are decrypted
+to a temporary name in their own folder and renamed into place only once whole, so an interrupted
+run leaves no half-written file. A file already in place is skipped, which is what makes a stopped
+or failed run resume where it left off. Cancelling stops within a file; nothing outside the app's
+own container is touched.
+
+`AssetDecryptionTests` (in the preview's logic tests) decrypts
+`horizon-prepare.json.enc`, 48 bytes kept in the test as base64, back to its known
+`{"output_version": 5}` stamp, and refuses a wrong key, a cut file and a file that was never
+encrypted.
+
 ### Checking first-run import without a device
 
 The shared importer can be checked end to end with prebuilt desktop binaries and

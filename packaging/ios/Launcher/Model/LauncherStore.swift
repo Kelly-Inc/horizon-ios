@@ -55,7 +55,7 @@ final class LauncherStore: ObservableObject {
 
     private var installTask: Task<Void, Never>?
 
-    init(service: any LauncherService? = nil) {
+    init(service: (any LauncherService)? = nil) {
         self.service = service ?? RealLauncherService.shared
         if let data = UserDefaults.standard.data(forKey: "launchSettings"),
            let saved = try? JSONDecoder().decode(LaunchSettings.self, from: data) {

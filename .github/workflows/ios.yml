@@ -5,6 +5,7 @@ name: ios
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'roadmap/**', 'LICENSES/**', 'benchmarks/**']
   workflow_dispatch:
     inputs:
       publish_release:
@@ -13,11 +14,13 @@ on:
         default: false
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'roadmap/**', 'LICENSES/**', 'benchmarks/**']
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.sha }}
-  cancel-in-progress: false
+  # A newer push to the same branch supersedes the build in progress (the release job has its own group).
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 env:
   HORIZON_TELEMETRY_URL: "off"
   IOS_TARGET: aarch64-apple-ios
@@ -28,6 +31,9 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
   CARGO_PROFILE_RELEASE_LTO: "false"
   CARGO_INCREMENTAL: "0"
+  # No debug info in the test build: less to compile and link.
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
   # The app's own minimum (project.yml); rustc and cc read it, and the Xcode step's Cargo phase sees the same.
   IPHONEOS_DEPLOYMENT_TARGET: "16.0"
 
@@ -51,6 +57,8 @@ jobs:
           persist-credentials: false
       - name: Check the Apple toolchain
         run: bash tools/ci/ios-toolchain.sh
+      - name: Install xcodegen
+        run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -59,6 +67,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           shared-key: ios-${{ env.IOS_TARGET }}
+          # Keep the compiled dependencies even when a later step fails, so the next run starts warm.
+          cache-on-failure: true
       - name: Build the game
         # The public Microsoft sign-in app is shared by the Rust executable and native launcher.
         # The defaults minus `controllers` (GameController reads pads), with `audio`: project.yml's Cargo phase
@@ -67,7 +77,6 @@ jobs:
       - name: Bundle it
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
           ( cd packaging/ios && xcodegen generate )
           HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonIOS.xcodeproj \
             -target HorizonGame -configuration Release -sdk iphoneos -arch arm64 \

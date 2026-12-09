@@ -141,8 +141,9 @@ jobs:
 
   test:
     # A fresh install in the simulator: the app must still be running after the launch window, or this
-    # job fails with the game's stderr and any crash report attached.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    # job fails with the game's stderr and any crash report attached. Apple silicon, always: an Intel
+    # MAC_RUNNER's simulator cannot run the arm64 simulator build, and arm64 is what phones run.
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       IOS_TARGET: aarch64-apple-ios-sim

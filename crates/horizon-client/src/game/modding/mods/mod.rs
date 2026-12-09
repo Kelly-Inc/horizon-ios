@@ -289,9 +289,21 @@ pub(super) fn install_registration_data(root: &Path) -> horizon_client::Result<(
         use std::os::windows::ffi::OsStrExt;
         mod_api::InstanceDirectory::Windows(directory.as_os_str().encode_wide().collect())
     };
+    // A phone's fresh install has no game files until its launcher downloads them, and the launcher
+    // only shows once the window is up: registering with no stock registries lets it get there.
+    let registries = match builtin_registry_names(root) {
+        Err(error)
+            if cfg!(any(target_os = "ios", target_os = "android"))
+                && horizon_protocol::registry::Builtin::find(root).is_none() =>
+        {
+            log::warn!("Horizon: registering without stock registries: {error}");
+            BTreeMap::new()
+        }
+        names => names?,
+    };
     (horizon_engine_slots::platform()?.install_registration_data)(
         mod_api::__private::RegistrationData::new(
-            builtin_registry_names(root)?,
+            registries,
             horizon_world::native_load_context::capture_settings(
                 &Game::mod_data_root(),
                 packages.ids(),

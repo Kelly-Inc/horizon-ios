@@ -16,9 +16,10 @@ enum Respring {
     /// The public salt, used when `.horizon-enc-salt` cannot be fetched. Not secret.
     static let saltHex = "6901f92b3bc6b3477f0b2d9dc8f1303b"
 
-    /// Roughly the size of the decrypted tree (~690 MB), for the launcher's "Not downloaded" row:
-    /// the file list carries no sizes, so the exact figure arrives with the download itself.
-    static let estimatedBytes: Int64 = 690_000_000
+    /// The size of every file in the download list (26.3: 625.2 MB over 28,180 files, measured with
+    /// HEAD requests in December 2026). The list carries no sizes, so this is the download's total:
+    /// it only grows if more bytes than this actually arrive.
+    static let estimatedBytes: Int64 = 626_000_000
 
     /// The prepared files the game reads before it can draw anything (`horizon-client::import`).
     static let requiredTables = ["horizon-resources.json", "facts.json", "block-tags.json",
@@ -253,8 +254,15 @@ struct AssetInstaller: Sendable {
         // Download: skip a file whose finished copy is already in place, so a stopped run resumes.
         let wanted = files.filter { !fileManager.fileExists(atPath: destination.appending(path: $0.path).path) }
         var staged: [AssetFile] = []
-        var done: Int64 = 0
-        var estimate: Int64 = Int64(files.count) * 24_000
+        // Files a stopped run already finished count as downloaded, so a resume starts where it stopped.
+        let missing = Set(wanted.lazy.map(\.path))
+        var done: Int64 = files.lazy.filter { !missing.contains($0.path) }.reduce(0) { sum, file in
+            let size = (try? destination.appending(path: file.path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+            return sum + Int64(size ?? 0)
+        }
+        // A fixed total: recomputing it from the running average made both numbers jump around.
+        var total = max(Respring.estimatedBytes, done)
+        continuation.yield(.progress(done: done, total: total))
         for batch in stride(from: 0, to: wanted.count, by: concurrency).map({ Array(wanted[$0..<min($0 + concurrency, wanted.count)]) }) {
             try Task.checkCancellation()
             try await withThrowingTaskGroup(of: (AssetFile, Int64).self) { group in
@@ -263,16 +271,13 @@ struct AssetInstaller: Sendable {
                     try Task.checkCancellation()
                     staged.append(file)
                     done += bytes
-                    // Each finished file folds into the estimate, so the bar stays honest as the
-                    // average size of the tree becomes known.
-                    if staged.count >= 32 {
-                        let average = Double(done) / Double(staged.count)
-                        estimate = max(done, Int64(average * Double(files.count)))
-                    }
-                    continuation.yield(.progress(done: min(done, estimate), total: estimate))
+                    total = max(total, done)
+                    continuation.yield(.progress(done: done, total: total))
                 }
             }
         }
+        // Every file is here: the figure that arrived is the true total.
+        continuation.yield(.progress(done: done, total: done))
 
         // Decrypt: each file is written under a temporary name in its own folder and renamed into
         // place only once it is whole, then its ciphertext is dropped.

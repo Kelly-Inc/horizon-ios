@@ -46,7 +46,16 @@ pub fn prepare_main() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// iOS fixes the main thread's stack (about 1 MiB) and ignores `-stack_size`, so the main thread can
+/// never meet the guest reservation there. Exiting here killed every launch before the launcher showed
+/// (#36, #40). Guest code runs on `builder()` threads, and `check_current` still refuses guest entry
+/// from any thread that is too small.
+#[cfg(target_os = "ios")]
+fn prepare() -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "ios")))]
 fn prepare() -> std::io::Result<()> {
     // Executable link settings reserve the same stack on Windows and macOS.
     inspect_current().map_err(std::io::Error::other)

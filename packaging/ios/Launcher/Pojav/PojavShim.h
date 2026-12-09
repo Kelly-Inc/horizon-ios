@@ -29,6 +29,8 @@
 extern BOOL isControlModifiable;
 extern BOOL virtualMouseEnabled;
 // Pojav's input/ControllerInput.h: read by the joystick.
+// Pojav's utils.h: true while the game has the pointer (playing, no menu open).
+extern BOOL isGrabbing;
 extern BOOL leftShiftHeld;
 extern CGFloat lastXValue;
 extern CGFloat lastYValue;

@@ -78,7 +78,7 @@ static CGRect safeArea(UIView *view) {
 - (void)setPlaying:(NSNumber *)playing {
     BOOL grabbing = playing.boolValue;
     if (grabbing == self.grabbing) return;
-    self.grabbing = grabbing;
+    self.grabbing = isGrabbing = grabbing;
     [self updateControlHiddenState:self.toggleHidden];
 }
 

@@ -8,6 +8,7 @@ extern void horizon_pojav_scroll(double dy);
 
 BOOL isControlModifiable = NO;
 BOOL virtualMouseEnabled = NO;
+BOOL isGrabbing = NO;
 BOOL leftShiftHeld = NO;
 CGFloat lastXValue = 0;
 CGFloat lastYValue = 0;

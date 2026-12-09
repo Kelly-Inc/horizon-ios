@@ -42,6 +42,7 @@ struct PlayerHead: View {
 struct AccountsView: View {
     @EnvironmentObject private var accounts: AccountStore
     @State private var showSignIn = false
+    @State private var showElySignIn = false
     @State private var pendingSignOut: Account?
 
     var body: some View {
@@ -52,7 +53,11 @@ struct AccountsView: View {
                         Button { accounts.selectedID = account.id } label: {
                             HStack(spacing: 12) {
                                 PlayerHead(url: account.skinURL, size: 36)
-                                Text(account.name).foregroundStyle(.primary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(account.name).foregroundStyle(.primary)
+                                    Text(account.kind == .elyby ? "Ely.by" : "Microsoft")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                                 Spacer()
                                 if accounts.selected?.id == account.id {
                                     Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
@@ -73,15 +78,19 @@ struct AccountsView: View {
                     accounts.startSignIn()
                     showSignIn = true
                 }
+                Button("Add Ely.by Account", systemImage: "plus") { showElySignIn = true }
             } footer: {
                 if accounts.accounts.isEmpty {
-                    Text("Sign in with the Microsoft account that owns Minecraft Java Edition to join online servers. Single player and LAN work without an account.")
+                    Text("Sign in with the Microsoft account that owns Minecraft Java Edition to join online servers. Ely.by accounts join servers that use Ely.by. Single player and LAN work without an account.")
                 }
             }
         }
         .navigationTitle("Accounts")
         .sheet(isPresented: $showSignIn, onDismiss: { if accounts.signIn != .idle { accounts.cancelSignIn() } }) {
             SignInSheet { showSignIn = false }
+        }
+        .sheet(isPresented: $showElySignIn, onDismiss: { accounts.cancelElySignIn() }) {
+            ElySignInSheet { showElySignIn = false }
         }
         .confirmationDialog("Sign out of \(pendingSignOut?.name ?? "")?",
                             isPresented: Binding(get: { pendingSignOut != nil }, set: { if !$0 { pendingSignOut = nil } }),
@@ -173,5 +182,72 @@ private struct SignInSheet: View {
             Button("Done", action: close).launcherPrimaryButton().controlSize(.large)
         }
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// Ely.by sign-in: username or email and password, then a two-factor code if the account has one.
+private struct ElySignInSheet: View {
+    @EnvironmentObject private var accounts: AccountStore
+    let close: () -> Void
+    @State private var username = ""
+    @State private var password = ""
+    @State private var code = ""
+
+    private var working: Bool { accounts.elySignIn == .working }
+    private var needsCode: Bool { accounts.elySignIn == .needsTwoFactor || !code.isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Username or email", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                    if needsCode {
+                        TextField("Two-factor code", text: $code)
+                            .textContentType(.oneTimeCode)
+                            .keyboardType(.numberPad)
+                    }
+                } footer: {
+                    switch accounts.elySignIn {
+                    case .failed(let message):
+                        Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    case .needsTwoFactor:
+                        Text("This account has two-factor authentication. Enter the code from your authenticator app.")
+                    default:
+                        Text("For servers that check accounts with Ely.by. Your password is sent only to ely.by and is not saved.")
+                    }
+                }
+                Section {
+                    Button {
+                        accounts.signInWithEly(username: username, password: password,
+                                               totp: needsCode ? code : nil)
+                    } label: {
+                        HStack {
+                            Text("Sign In")
+                            if working { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(working || username.isEmpty || password.isEmpty
+                              || (accounts.elySignIn == .needsTwoFactor && code.isEmpty))
+                }
+            }
+            .disabled(working)
+            .navigationTitle("Ely.by Account")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark") { accounts.cancelElySignIn(); close() }
+                }
+            }
+            .onChange(of: accounts.accounts) { _ in
+                // A finished sign-in adds the account and returns to idle.
+                if accounts.elySignIn == .idle, accounts.selected?.kind == .elyby { close() }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

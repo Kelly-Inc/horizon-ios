@@ -37,7 +37,7 @@ struct LauncherRoot: View {
             }
             let token = try await accounts.minecraftToken(for: account)
             let data = try JSONSerialization.data(withJSONObject: [
-                "name": account.name, "uuid": account.id, "access_token": token, "user_type": "msa",
+                "name": account.name, "uuid": account.uuid, "access_token": token, "user_type": account.userType,
             ])
             let answer = await Bridge.send("launcher-session " + String(decoding: data, as: UTF8.self))
             guard answer.acknowledged, answer.error == nil else {

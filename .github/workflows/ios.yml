@@ -175,7 +175,7 @@ jobs:
           set -euo pipefail
           ( cd packaging/ios && xcodegen generate )
           HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonIOS.xcodeproj \
-            -target HorizonGame -configuration Release -sdk iphonesimulator -arch arm64 \
+            -target HorizonGame -configuration Release -sdk iphonesimulator -arch arm64 IOS_TARGET="$IOS_TARGET" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
             CONFIGURATION_BUILD_DIR="$PWD/build-sim" \
             build > xcode-sim-build.log 2>&1 || { tail -80 xcode-sim-build.log; exit 1; }

@@ -141,12 +141,12 @@ jobs:
 
   test:
     # A fresh install in the simulator: the app must still be running after the launch window, or this
-    # job fails with the game's stderr and any crash report attached. Apple silicon, always: an Intel
-    # MAC_RUNNER's simulator cannot run the arm64 simulator build, and arm64 is what phones run.
-    runs-on: macos-26
+    # job fails with the game's stderr and any crash report attached. The Intel runner, whose simulator
+    # runs x86_64 apps: the Apple-silicon pool queues for a long time.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     env:
-      IOS_TARGET: aarch64-apple-ios-sim
+      IOS_TARGET: x86_64-apple-ios
       BUNDLE_ID: dev.horizon.game
       ALIVE_SECONDS: "60"
     defaults:
@@ -176,7 +176,7 @@ jobs:
           set -euo pipefail
           ( cd packaging/ios && xcodegen generate )
           HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonIOS.xcodeproj \
-            -target HorizonGame -configuration Release -sdk iphonesimulator -arch arm64 IOS_TARGET="$IOS_TARGET" \
+            -target HorizonGame -configuration Release -sdk iphonesimulator -arch x86_64 IOS_TARGET="$IOS_TARGET" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
             CONFIGURATION_BUILD_DIR="$PWD/build-sim" \
             build > xcode-sim-build.log 2>&1 || { tail -80 xcode-sim-build.log; exit 1; }

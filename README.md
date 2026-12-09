@@ -113,4 +113,4 @@ How Horizon is run (the council, theme groups and their leads, the Horizon Team,
 
 This fork builds on [Horizon](https://github.com/horizon-rust/horizon), created by **Ludovic Marie** and the Horizon contributors. The iOS/iPadOS port is developed in [Kelly-Inc/horizon-ios](https://github.com/Kelly-Inc/horizon-ios) by its maintainers and contributors.
 
-Original project code is licensed under [MIT](LICENSE). Dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+Original project code is licensed under the [GPL-3.0](LICENSE) or any later version; code merged before the move from MIT stays available under [MIT](LICENSES/MIT.txt). Dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).

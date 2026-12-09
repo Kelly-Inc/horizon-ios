@@ -99,15 +99,15 @@ exact random calls. It has to work together with normal Minecraft:
 
 ## Licence
 
-Horizon is under the GNU Lesser General Public License, version 3 or any later version ([LICENSE](LICENSE)). The
-LGPL adds permissions to the GNU GPL version 3, whose text is in [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt). What
-you contribute is under the same licence. Code merged before the move from MIT stays available under the MIT licence
-([LICENSES/MIT.txt](LICENSES/MIT.txt)).
+Horizon for iOS is under the GNU General Public License, version 3 or any later version ([LICENSE](LICENSE)). It
+moved from the LGPL-3.0, which allows its code to be conveyed under the GPL-3.0, so that the iOS launcher can carry
+PojavLauncher iOS's touch controls (GPL-3.0). What you contribute is under the same licence. Code merged before the
+move from MIT stays available under the MIT licence ([LICENSES/MIT.txt](LICENSES/MIT.txt)).
 
-Code taken from another project must be under a licence the LGPL-3.0 accepts, such as MIT, BSD, ISC, zlib,
-Apache-2.0, MPL-2.0, LGPL-3.0 or LGPL-2.1-or-later. It keeps its copyright line and licence notice, and gets an entry
-in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Code under the GPL or the AGPL can't go in: it would put all of
-Horizon under that licence. If you aren't sure, ask on Discord first.
+Code taken from another project must be under a licence the GPL-3.0 accepts, such as MIT, BSD, ISC, zlib,
+Apache-2.0, MPL-2.0, LGPL-3.0, GPL-3.0 or a licence with "or later" that reaches one of them. It keeps its copyright
+line and licence notice, and gets an entry in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Code under the
+AGPL, or under the GPL-2.0 only, can't go in. If you aren't sure, ask on Discord first.
 
 ## Before asking for review
 

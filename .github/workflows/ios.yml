@@ -1,6 +1,7 @@
 name: ios
 # The game for iPhone and iPad, and nothing else: the Rust game cross-compiled for aarch64-apple-ios, wrapped by
-# packaging/ios/project.yml's HorizonGame target, and uploaded as an unsigned .ipa. No tests run here. The .ipa is then posted to Discord when the repository secret
+# packaging/ios/project.yml's HorizonGame target, and uploaded as an unsigned .ipa. `test` launches a simulator build
+# from a fresh install and fails if the app exits or crashes, keeping its console and crash reports. The .ipa is then posted to Discord when the repository secret
 # DISCORD_IPA_WEBHOOK is set.
 on:
   push:
@@ -38,7 +39,7 @@ env:
   IPHONEOS_DEPLOYMENT_TARGET: "16.0"
 
 jobs:
-  ipa:
+  build:
     # The native launcher uses the iOS 26 SDK (Liquid Glass). macos-15 defaults to Xcode 16.4.
     # MAC_RUNNER remains available for a maintainer-provided runner with Xcode 26 or newer.
     # Standard Intel PR runners avoid the ARM hosted-pool capacity queue.
@@ -138,8 +139,96 @@ jobs:
               ;;
           esac
 
+  test:
+    # A fresh install in the simulator: the app must still be running after the launch window, or this
+    # job fails with the game's stderr and any crash report attached.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    timeout-minutes: 90
+    env:
+      IOS_TARGET: aarch64-apple-ios-sim
+      BUNDLE_ID: dev.horizon.game
+      ALIVE_SECONDS: "60"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check the Apple toolchain
+        run: bash tools/ci/ios-toolchain.sh
+      - name: Install xcodegen
+        run: command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ env.IOS_TARGET }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: runner.environment == 'github-hosted'
+        with:
+          shared-key: ios-${{ env.IOS_TARGET }}
+          cache-on-failure: true
+      - name: Build the game for the simulator
+        run: cargo build --release --locked --target "$IOS_TARGET" -p horizon-official --no-default-features --features audio,horizon-extras
+      - name: Bundle it for the simulator
+        run: |
+          set -euo pipefail
+          ( cd packaging/ios && xcodegen generate )
+          HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonIOS.xcodeproj \
+            -target HorizonGame -configuration Release -sdk iphonesimulator -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build-sim" \
+            build > xcode-sim-build.log 2>&1 || { tail -80 xcode-sim-build.log; exit 1; }
+      - name: Launch a fresh install
+        run: |
+          set -uo pipefail
+          mkdir -p test-out
+          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["platform"]=="iOS"]; print(r[-1]["identifier"])')
+          devtype=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone")]; print(d[-1]["identifier"])')
+          echo "runtime=$runtime device=$devtype"
+          udid=$(xcrun simctl create horizon-test "$devtype" "$runtime")
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" build-sim/HorizonGame.app
+          xcrun simctl spawn "$udid" log stream --level debug --style compact \
+            --predicate 'process == "Horizon" OR process == "HorizonGame" OR eventMessage CONTAINS "dev.horizon.game"' \
+            > test-out/system.log 2>&1 &
+          logpid=$!
+          start=$(date +%s)
+          xcrun simctl launch --console-pty "$udid" "$BUNDLE_ID" > test-out/console.log 2>&1 &
+          launchpid=$!
+          alive=1
+          for _ in $(seq "$ALIVE_SECONDS"); do
+            sleep 1
+            if ! kill -0 "$launchpid" 2>/dev/null; then alive=0; break; fi
+          done
+          lived=$(( $(date +%s) - start ))
+          xcrun simctl io "$udid" screenshot test-out/screen.png || true
+          xcrun simctl terminate "$udid" "$BUNDLE_ID" || true
+          kill "$launchpid" "$logpid" 2>/dev/null || true
+          cp ~/Library/Logs/DiagnosticReports/*Horizon* test-out/ 2>/dev/null || true
+          echo "=== console (stdout/stderr) ==="; tail -150 test-out/console.log
+          if [ "$alive" = 1 ]; then
+            echo "Horizon ran for ${ALIVE_SECONDS}s after a fresh install."
+          else
+            echo "=== system log ==="; tail -80 test-out/system.log
+            for crash in test-out/*.ips; do [ -f "$crash" ] && { echo "=== $crash ==="; head -120 "$crash"; }; done
+            echo "::error::Horizon exited ${lived}s after launching from a fresh install."
+            exit 1
+          fi
+      - name: Keep the test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-test-output-${{ github.run_attempt }}
+          path: |
+            test-out
+            xcode-sim-build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   release:
-    needs: ipa
+    needs: [build, test]
     # Publishing reads and then updates Latest. Serialize this across SHAs,
     # while keeping completed builds queued instead of canceling a pending release.
     concurrency:
@@ -162,8 +251,8 @@ jobs:
       # A release-only rerun inherits the successful build's original outputs.
       - name: Check the build artifact reference
         env:
-          IPA_ARTIFACT_ID: ${{ needs.ipa.outputs.artifact-id }}
-          IPA_BUILD_ATTEMPT: ${{ needs.ipa.outputs.build-attempt }}
+          IPA_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          IPA_BUILD_ATTEMPT: ${{ needs.build.outputs.build-attempt }}
         run: |
           if [[ ! "$IPA_ARTIFACT_ID" =~ ^[1-9][0-9]*$ || ! "$IPA_BUILD_ATTEMPT" =~ ^[1-9][0-9]*$ ]] ||
              (( IPA_BUILD_ATTEMPT > GITHUB_RUN_ATTEMPT )); then
@@ -172,13 +261,13 @@ jobs:
           fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          artifact-ids: ${{ needs.ipa.outputs.artifact-id }}
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: ipa-artifact
           merge-multiple: true
       - name: Prepare versioned IPA and checksum
         id: asset
         env:
-          IPA_BUILD_ATTEMPT: ${{ needs.ipa.outputs.build-attempt }}
+          IPA_BUILD_ATTEMPT: ${{ needs.build.outputs.build-attempt }}
         run: |
           python3 tools/ci/ios_release.py ipa-artifact/Horizon-game-unsigned.ipa \
             --expect-commit "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" --run-attempt "$IPA_BUILD_ATTEMPT" --require-launcher --client-id "$HORIZON_MSA_CLIENT_ID" --minimum-ios "$IPHONEOS_DEPLOYMENT_TARGET" --output-dir release-assets >> "$GITHUB_OUTPUT"

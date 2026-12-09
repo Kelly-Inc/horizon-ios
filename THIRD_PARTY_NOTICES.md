@@ -495,3 +495,19 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FO
 OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## PojavLauncher iOS custom controls
+
+`packaging/ios/Launcher/Pojav/` carries PojavLauncher iOS's touch controls: `ControlButton`,
+`ControlDrawer`, `ControlSubButton`, `ControlJoystick`, `ControlLayout`, `CustomControlsUtils` and
+`NSPredicateUtilitiesExternal` are copied from
+[PojavLauncherTeam/PojavLauncher_iOS at 1eeab5c1ee6f80991e09cc411054419374852cff](https://github.com/PojavLauncherTeam/PojavLauncher_iOS/tree/1eeab5c1ee6f80991e09cc411054419374852cff/Natives/customcontrols),
+with their imports of Pojav's other headers pointed at Horizon's `PojavShim.h`.
+`PojavControlsHost.m` adapts the custom-controls parts of that revision's
+`Natives/SurfaceViewController.m` (loading the control map, showing buttons for menus or play, and
+running them). They are under the GNU General Public License, version 3
+([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)), copyright the PojavLauncher team and contributors.
+
+`packaging/ios/Launcher/Pojav/glfw_keycodes.h` is PojavLauncher's copy of GLFW's key codes, under the
+zlib licence its header carries: Copyright (c) 2002-2006 Marcus Geelnard, Copyright (c) 2006-2019
+Camilla Löwy.

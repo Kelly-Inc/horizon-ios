@@ -163,11 +163,15 @@ targets:
     productName: HorizonLauncherKit
     sources:
       - path: Launcher
+        # PojavLauncher's controls (Launcher/Pojav, Objective-C) stay private to the framework: Swift
+        # reaches them by class name and C symbols, so the framework needs no umbrella header.
+        headerVisibility: project
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: dev.horizon.game.launcher
         PRODUCT_NAME: HorizonLauncherKit
+        CLANG_ENABLE_OBJC_ARC: YES
         # The project names AppIcon for the two apps; a framework has no icon, and its catalog none to find.
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         SWIFT_VERSION: "5.0"

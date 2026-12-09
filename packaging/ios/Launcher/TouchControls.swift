@@ -117,7 +117,14 @@ private struct SavedTouchValue<Value: Decodable>: Decodable {
     }
 }
 
+/// Which on-screen controls a player uses: Horizon's own, drawn by the game, or PojavLauncher's
+/// UIKit controls (Pojav/), loaded from its control map.
+enum TouchScheme: String, Codable, CaseIterable {
+    case horizon, pojav
+}
+
 struct TouchConfiguration: Codable, Equatable {
+    var scheme: TouchScheme = .horizon
     var centres: [String: TouchCentre] = [:]
     var customButtons: [CustomTouchButton] = []
     var sizes: [String: TouchSize] = [:]
@@ -130,13 +137,14 @@ struct TouchConfiguration: Codable, Equatable {
     var hotbarGestures = true
     var slideableHotbar = false
     var holdDuration = 0.4
-    enum CodingKeys: String, CodingKey { case customButtons, centres, sizes, opacities, forwardLock, showControls, virtualMouse, joystick, mouseGestures, hotbarGestures, slideableHotbar, holdDuration }
+    enum CodingKeys: String, CodingKey { case scheme, customButtons, centres, sizes, opacities, forwardLock, showControls, virtualMouse, joystick, mouseGestures, hotbarGestures, slideableHotbar, holdDuration }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func field<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
             try? c.decode(type, forKey: key)
         }
+        scheme = field(TouchScheme.self, .scheme) ?? .horizon
         let buttons = field([SavedTouchValue<CustomTouchButton>].self, .customButtons) ?? []
         var ids = Set<UUID>()
         customButtons = buttons.compactMap(\.value).filter { ids.insert($0.id).inserted }
@@ -162,7 +170,9 @@ struct TouchConfiguration: Codable, Equatable {
         holdDuration = duration.isFinite ? min(2, max(0.1, duration)) : 0.4
     }
     var buttons: [TouchButton] {
-        TouchButton.allCases.filter { button in
+        // Pojav's controls replace every Horizon button; the game draws none.
+        if scheme == .pojav { return [] }
+        return TouchButton.allCases.filter { button in
             // Keep the reserved ID for saved layouts, but Pause already owns Escape.
             if button == .runtime { return false }
             if button == .joystick { return joystick }
@@ -263,7 +273,7 @@ struct TouchConfiguration: Codable, Equatable {
             return [Float(value.width),Float(b == .joystick ? value.width : value.height)]
         }
         let alpha = TouchButton.allCases.map { Float(opacity($0)) }
-        return (points + dimensions + alpha, (forwardLock ? 32 : 0) | (showControls ? 0 : 1) | (virtualMouse ? 2 : 0) | (joystick ? 4 : 0) | (mouseGestures ? 0 : 8) | (hotbarGestures ? 0 : 16))
+        return (points + dimensions + alpha, (forwardLock ? 32 : 0) | (showControls ? 0 : 1) | (virtualMouse ? 2 : 0) | (joystick ? 4 : 0) | (mouseGestures ? 0 : 8) | (hotbarGestures ? 0 : 16) | (scheme == .pojav ? 64 : 0))
     }
 }
 
@@ -315,8 +325,17 @@ struct TouchControlsSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "Touch controls")
-            SecondaryButton(title: "Edit button layout", icon: "hand.draw") { presentTouchEditor() }
-                .accessibilityIdentifier("touch-edit-layout")
+            Picker("Controls", selection: Binding(get: { preferences.configuration.scheme }, set: { value in
+                var c = preferences.configuration; c.scheme = value; preferences.save(c)
+            })) { Text("Horizon").tag(TouchScheme.horizon); Text("PojavLauncher").tag(TouchScheme.pojav) }
+                .accessibilityIdentifier("touch-scheme")
+            if preferences.configuration.scheme == .horizon {
+                SecondaryButton(title: "Edit button layout", icon: "hand.draw") { presentTouchEditor() }
+                    .accessibilityIdentifier("touch-edit-layout")
+            } else {
+                Text("PojavLauncher's default layout. To use your own, put a Pojav control map named default.json in Files → Horizon → pojav-controls → controlmap.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle("Show touch controls", isOn: Binding(get: { preferences.configuration.showControls }, set: { value in
                 var c = preferences.configuration; c.showControls = value; preferences.save(c)
             })).accessibilityIdentifier("touch-show-controls")
@@ -684,6 +703,9 @@ final class TouchGestureBridge: NSObject, UIGestureRecognizerDelegate {
     private var customViews: [UUID:CustomTouchView] = [:]
     private let customHolds=CustomTouchHolds()
     private var customPressed = Set<Int>()
+    /// PojavLauncher's controls (Pojav/PojavControlsHost.m), over the game while that scheme is on.
+    private var pojavHost: NSObject?
+    private var pojavHeld = Set<Int>()
     var customModifierBits: UInt32 {
         (customPressed.contains(340)||customPressed.contains(344) ? 1 : 0)
         | (customPressed.contains(341)||customPressed.contains(345) ? 2 : 0)
@@ -775,6 +797,7 @@ final class TouchGestureBridge: NSObject, UIGestureRecognizerDelegate {
         for button in customViews.values { button.release(notify: false) }
         customHolds.reset()
         customPressed.removeAll()
+        pojavHeld.removeAll()
         pending.removeAll()
         heldGestureSlot = nil
     }
@@ -827,9 +850,58 @@ final class TouchGestureBridge: NSObject, UIGestureRecognizerDelegate {
         return output
     }
 
+    private func updatePojavControls(_ config: TouchConfiguration, on surface: UIView) {
+        guard config.scheme == .pojav, active else {
+            if let host = pojavHost {
+                host.perform(NSSelectorFromString("detach"))
+                pojavHost = nil
+                pojavReleaseAll()
+            }
+            return
+        }
+        if pojavHost == nil, let type = NSClassFromString("PojavControlsHost") as? NSObject.Type {
+            pojavHost = type.init()
+        }
+        guard let host = pojavHost else { return }
+        host.perform(NSSelectorFromString("attachToView:"), with: surface)
+        host.perform(NSSelectorFromString("relayout"))
+        host.perform(NSSelectorFromString("setPlaying:"), with: NSNumber(value: playing && !noWorld))
+    }
+
+    /// A Pojav button: held keys and mouse buttons go down and up; the one-shot actions
+    /// (keyboard, menu cursor, scrolling) act once, when let go, as Horizon's custom buttons do.
+    func pojavKey(_ code: Int, down: Bool) {
+        guard active, !overflowed else { return }
+        if TouchBinding.isActivationAction(code) {
+            if !down {
+                if code == -5 {
+                    if !playing { toggleMenuCursor() }
+                } else {
+                    emit(7, phase: 3, location: CGPoint(x: code, y: 0))
+                }
+            }
+            return
+        }
+        if down {
+            guard pojavHeld.insert(code).inserted else { return }
+            customPressed.insert(code)
+            emit(7, phase: 1, location: CGPoint(x: code, y: 0))
+        } else {
+            guard pojavHeld.remove(code) != nil else { return }
+            customPressed.remove(code)
+            emit(7, phase: 3, location: CGPoint(x: code, y: 0))
+        }
+    }
+
+    func pojavReleaseAll() {
+        for code in pojavHeld { pojavKey(code, down: false) }
+        pojavHeld.removeAll()
+    }
+
     private func updateCustomControls() {
         guard let surface else{return}
         let config=configuration(), valid=Set(config.customButtons.map(\.id))
+        updatePojavControls(config, on: surface)
         for id in Array(customViews.keys) where !valid.contains(id) {
             if let button = customViews.removeValue(forKey: id) {
                 button.isEnabled = false
@@ -882,7 +954,7 @@ final class TouchGestureBridge: NSObject, UIGestureRecognizerDelegate {
             }
             guard let button=customViews[definition.id] else{continue}
             previousButton = button
-            let hidden = !active || (controlsHidden && !definition.keys.contains(-2) && !definition.keys.contains(-5)) || (playing ? !definition.inGame : !definition.inMenu)
+            let hidden = !active || config.scheme == .pojav || (controlsHidden && !definition.keys.contains(-2) && !definition.keys.contains(-5)) || (playing ? !definition.inGame : !definition.inMenu)
             if hidden {button.release()}
             button.isHidden=hidden
             let rect=definition.rect(in:gui)
@@ -931,6 +1003,8 @@ final class TouchGestureBridge: NSObject, UIGestureRecognizerDelegate {
         // own camera movement, so rejecting them in the handler is too late.
         if gestureRecognizer is UIPanGestureRecognizer && playing { return false }
         if touch.view is CustomTouchView {return false}
+        // A Pojav button owns its finger, as Horizon's custom buttons do.
+        if let pojavButton = NSClassFromString("ControlButton"), touch.view?.isKind(of: pojavButton) == true { return false }
         let location = touch.location(in: surface), p = point(location)
         let configuration = configuration()
         let visible = configuration.buttons.filter { button in
@@ -1143,6 +1217,22 @@ final class TouchHotbarTracker: UIGestureRecognizer {
     }
     override func reset() { finger = nil; lastSlot = -1; super.reset() }
     override func location(in view: UIView?) -> CGPoint { finger?.location(in: view) ?? .zero }
+}
+
+@_cdecl("horizon_pojav_key")
+public func horizonPojavKey(_ code: Int32, _ down: Bool) {
+    TouchGestureBridge.shared.pojavKey(Int(code), down: down)
+}
+
+@_cdecl("horizon_pojav_scroll")
+public func horizonPojavScroll(_ dy: Double) {
+    // Pojav scrolls down with a positive offset; Horizon's queue carries a scroll as its button code.
+    TouchGestureBridge.shared.pojavKey(dy > 0 ? -8 : -7, down: false)
+}
+
+@_cdecl("horizon_pojav_release_all")
+public func horizonPojavReleaseAll() {
+    TouchGestureBridge.shared.pojavReleaseAll()
 }
 
 @_cdecl("horizon_touch_modifiers_v1")

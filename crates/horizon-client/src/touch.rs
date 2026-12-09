@@ -237,10 +237,21 @@ pub fn layout_with_positions(w: f32, h: f32, positions: &[f32]) -> Vec<(Control,
 
 pub fn layout(w: f32, h: f32) -> Vec<(Control, Rect)> {
     #[cfg(target_os = "ios")]
-    return layout_with_positions(w, h, &horizon_ios_launcher::touch_preferences().0);
+    {
+        let (positions, flags) = horizon_ios_launcher::touch_preferences();
+        // PojavLauncher's controls (the launcher's UIKit overlay) replace every drawn button.
+        if flags & POJAV_SCHEME != 0 {
+            return Vec::new();
+        }
+        layout_with_positions(w, h, &positions)
+    }
     #[cfg(not(target_os = "ios"))]
     layout_with_positions(w, h, &[])
 }
+
+/// The touch preferences' flag for PojavLauncher's controls (TouchControls.swift `TouchScheme`).
+#[cfg(target_os = "ios")]
+const POJAV_SCHEME: u32 = 64;
 
 pub fn cursor_mode() -> bool {
     #[cfg(target_os = "ios")]

@@ -55,7 +55,10 @@ private func present() {
             guard let host else { return }
             GameAudio.shared.start()
             let scene = host.view.window?.windowScene
-            host.dismiss(animated: true) {
+            // Dismiss from the game's controller, not the launcher's: while the launcher presents
+            // something of its own (Play's Launching cover, a sheet), `host.dismiss` would take away
+            // only that and leave the launcher over a game that was just told it is visible.
+            (host.presentingViewController ?? host).dismiss(animated: true) {
                 Task { @MainActor in
                     _ = await Bridge.send("launcher-visible false")
                     turn(scene, to: .landscape)

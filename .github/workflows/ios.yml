@@ -183,8 +183,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p test-out
-          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["platform"]=="iOS"]; print(r[-1]["identifier"])')
-          devtype=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone")]; print(d[-1]["identifier"])')
+          read -r runtime devtype < <(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["platform"]=="iOS"][-1]; d=[t for t in r["supportedDeviceTypes"] if t["productFamily"]=="iPhone"][-1]; print(r["identifier"], d["identifier"])')
           echo "runtime=$runtime device=$devtype"
           udid=$(xcrun simctl create horizon-test "$devtype" "$runtime")
           xcrun simctl boot "$udid"

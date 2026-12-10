@@ -258,6 +258,11 @@ impl Game<'_> {
             } else {
                 None
             };
+            // A finger turns the view on iOS, with no pointer to lock. Where UIKit refuses the lock (a
+            // scene with no `pointerLockState`), an uncaptured game would retry every frame and throw
+            // the finger's movement away each time, freezing the view.
+            #[cfg(target_os = "ios")]
+            self.capture_mode.get_or_insert(CursorGrabMode::Locked);
             self.captured = self.capture_mode.is_some();
             // Windows already warped above, inside the clip's own position.
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]

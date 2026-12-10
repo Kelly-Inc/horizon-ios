@@ -469,6 +469,13 @@ impl ApplicationHandler for Game<'_> {
             winit::platform::ios::WindowAttributesExtIOS::with_prefers_status_bar_hidden(
                 attributes, true,
             );
+        // The hotbar is at the bottom edge, where a swipe is the system's: the first one there only
+        // reveals the home indicator, so a touch on the hotbar doesn't leave the game.
+        #[cfg(target_os = "ios")]
+        let attributes = winit::platform::ios::WindowAttributesExtIOS::with_preferred_screen_edges_deferring_system_gestures(
+            attributes,
+            winit::platform::ios::ScreenEdge::BOTTOM,
+        );
         // On iOS winit makes the UIWindow's frame out of the inner size, so a desktop size larger than the
         // screen in points crops the game off the right and bottom; with none the window is the screen.
         #[cfg(not(target_os = "ios"))]

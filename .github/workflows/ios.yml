@@ -280,3 +280,12 @@ jobs:
           VERSION: ${{ steps.asset.outputs.version }}
           BUILD: ${{ steps.asset.outputs.build }}
         run: bash tools/ci/publish-ios-release.sh
+      - name: Publish the AltStore and SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IPA: ${{ steps.asset.outputs.ipa }}
+          TAG: ios-build-${{ steps.asset.outputs.build }}
+        run: |
+          python3 tools/ci/ios_altsource.py "$IPA" "$TAG" > altsource.json
+          gh release upload "$TAG" altsource.json --clobber
